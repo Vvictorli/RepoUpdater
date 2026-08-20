@@ -40,12 +40,12 @@
 
 项目发布 Release 后，可从仓库的 **Releases** 页面下载构建产物。首次打开自行构建或未公证版本时，macOS 可能显示开发者或安全提示。
 
-> 当前仓库尚未配置远程 Release。只有在 GitHub 创建 Release 并上传应用产物后，此方式才可用。
+> 当前仓库暂无可下载的 Release。只有在 GitHub 创建 Release 并上传应用产物后，此方式才可用。
 
 ### 从源码构建
 
 ```bash
-git clone <repository-url>
+git clone https://github.com/Vvictorli/RepoUpdater.git
 cd RepoUpdater
 swift test
 ./Scripts/build-app.sh
