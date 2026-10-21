@@ -11,7 +11,7 @@ struct AppDetailView: View {
             VStack(alignment: .leading, spacing: 28) {
                 header
                 versionCard
-                if app.hasUpdate, let release = app.availableRelease {
+                if app.canDownloadRelease, let release = app.availableRelease {
                     assetCard(release)
                 }
                 sourceCard
@@ -47,7 +47,7 @@ struct AppDetailView: View {
                         .foregroundStyle(.tertiary)
                         .frame(width: 44)
                     VersionColumn(
-                        title: app.hasUpdate ? "可更新" : "最新版本",
+                        title: app.availableRelease?.isPrerelease == true ? "测试版" : "更新源版本",
                         version: app.availableRelease?.displayVersion ?? "—"
                     )
                     .frame(maxWidth: .infinity)
@@ -112,7 +112,7 @@ struct AppDetailView: View {
             Label("选择发布文件", systemImage: "externaldrive")
         }
         .onAppear { selectRecommendedAsset(in: release) }
-        .onChange(of: release.version) { _, _ in selectRecommendedAsset(in: release) }
+        .onChange(of: release) { _, _ in selectRecommendedAsset(in: release) }
     }
 
     private func selectedAsset(in release: ReleaseInfo) -> ReleaseAsset? {
@@ -127,13 +127,21 @@ struct AppDetailView: View {
     private var sourceCard: some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 12) {
-                LabeledContent("GitHub 仓库", value: app.repository.slug)
+                LabeledContent("更新方式") { UpdateSourceBadge(source: app.sourceLabel) }
+                if app.usesSparkle, let feed = app.sparkleFeedURL {
+                    LabeledContent("Sparkle 更新源") {
+                        Link(feed.host ?? feed.absoluteString, destination: feed)
+                            .help(feed.absoluteString)
+                    }
+                } else if let repository = app.repository {
+                    LabeledContent("GitHub 仓库", value: repository.slug)
+                }
                 LabeledContent("安装位置", value: app.applicationPath)
                 LabeledContent("上次检查", value: lastCheckedText)
                 if let release = app.availableRelease {
                     Divider()
                     Link(destination: release.pageURL) {
-                        Label("打开 Release 页面", systemImage: "arrow.up.right.square")
+                        Label(app.usesSparkle ? "打开更新说明 / 更新源" : "打开 Release 页面", systemImage: "arrow.up.right.square")
                     }
                 }
             }
@@ -153,15 +161,14 @@ struct AppDetailView: View {
     @ViewBuilder
     private var statusLabel: some View {
         switch activity {
-        case .checking: Label("正在联系 GitHub…", systemImage: "network")
+        case .checking: Label("正在检查更新源…", systemImage: "network")
         case .downloading(let progress):
             Label("正在下载 \(progress.percentageText)", systemImage: "arrow.down.circle")
         case .verifying: Label("正在验证安装包…", systemImage: "checkmark.shield")
         case .installing: Label("正在验证并安装…", systemImage: "checkmark.shield")
         case .cancelling: Label("正在取消并清理临时文件…", systemImage: "xmark.circle")
         case .failed: Label("操作失败", systemImage: "exclamationmark.triangle").foregroundStyle(.red)
-        case .idle where app.hasUpdate: Label("发现新版本", systemImage: "sparkles").foregroundStyle(.blue)
-        case .idle: Label("当前已是最新", systemImage: "checkmark.circle").foregroundStyle(.green)
+        case .idle: UpdateAvailabilityLabel(availability: app.updateAvailability)
         }
     }
 
@@ -187,11 +194,17 @@ struct AppDetailView: View {
         case .verifying: return "正在验证…"
         case .installing: return "正在安装…"
         case .cancelling: return "正在取消…"
-        default: return asset?.isDownloadOnly == true ? "下载到本地" : "下载并安装"
+        default: return asset?.isDownloadOnly == true || app.requiresManualDownload ? "下载到本地" : "下载并安装"
         }
     }
 
     private func assetHelpText(_ asset: ReleaseAsset?) -> String {
+        if app.updateAvailability == .unverifiedPrerelease {
+            return "本机未记录测试版编号。仅下载到设置目录，请确认版本后自行安装；不会自动降级。"
+        }
+        if app.usesSparkle {
+            return "下载到设置的保存位置；请通过原应用更新或手动安装，本工具不代替 Sparkle 的签名安装验证。"
+        }
         if asset?.isDownloadOnly == true {
             return "PKG 和 7Z 只会下载到设置的保存位置，不会自动运行。"
         }

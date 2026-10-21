@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  一个原生 macOS 应用，用 GitHub Releases 管理和更新已安装的开源 App。
+  一个原生 macOS 应用，通过 Sparkle 更新源与 GitHub Releases 管理已安装 App 的更新。
 </p>
 
 > [!IMPORTANT]
@@ -15,7 +15,11 @@
 
 - 管理已安装的 `.app`，并绑定对应的 GitHub 仓库。
 - 启动时无感刷新已管理应用，侧边栏和 Dock 徽标显示可用更新数量。
-- 扫描 `/Applications` 与 `~/Applications`，自动寻找可能对应的 GitHub 开源仓库。
+- 启动、回到窗口及检查更新前同步本地安装状态，确认已删除的应用会移出管理列表并同步更新数量；不删除磁盘文件、不加入排除项。忙碌中的应用和无法读取的目录暂不清理。
+- 管理列表支持应用置顶，并自动将需要更新的应用排在前面。
+- 扫描 `/Applications` 与 `~/Applications`，优先识别内置 Sparkle 更新源，不可用时再匹配 GitHub。
+- 首页与详情页以紫色 GitHub、青绿色 Sparkle 标签区分来源，两类应用共用置顶、更新排序和排除功能。
+- 管理列表右键“更新来源”可按应用选择自动（GitHub 优先）、仅 GitHub 或仅 Sparkle；选择后保存并立即检查。强制来源不自动回退，缺少地址会提示错误。
 - 支持手动指定仓库、批量添加、批量排除和恢复排除项。
 - 显示 GitHub Release 中可用的 DMG、ZIP、PKG 与 7Z 文件。
 - 根据当前 Mac 或用户选择的架构对发布文件排序。
@@ -70,13 +74,23 @@ jipika/WaifuX
 https://github.com/jipika/WaifuX
 ```
 
-### 自动发现开源应用
+### 自动发现应用
 
 1. 点击工具栏中的放大镜按钮。
 2. RepoUpdater 扫描 `/Applications` 和 `~/Applications`。
 3. 自动排除 Mac App Store 应用、Apple 系统应用、已管理应用和设置中的排除项。
-4. 根据应用名称、Bundle Identifier 和 App 内嵌链接搜索 GitHub 仓库。
-5. 确认仓库后批量添加，也可以手动指定仓库或排除应用。
+4. 优先读取应用 `Info.plist` 中的 `SUFeedURL` 并验证 Sparkle appcast；不可用时再按内嵌链接与名称匹配 GitHub。内置源可用时不采用 GitHub 搜索缓存，也不占用搜索名额。
+5. 确认更新源后批量添加，也可以手动指定 GitHub 仓库或排除应用。
+
+Sparkle 识别不占用 GitHub 搜索名额，也不需要 GitHub Token。支持公开 HTTPS appcast，兼容新旧版本字段，优先比较内部构建号；构建号相同或无法比较时，再比较显示版本。过滤测试渠道、增量补丁和不适合当前 macOS 的版本。已管理应用优先检查已绑定的 GitHub；确认没有可用发布时才回退 Sparkle，网络错误或限流不会触发回退。首页显示实际使用的来源。
+
+GitHub 检查包含测试版。若本机只记录 `2.0.0`，而远端为 `2.0.0-beta.16`，无法判断本机具体 beta 编号，会单独显示测试版提示、允许下载到本地，但不自动替换，也不计入确定可更新数量。
+
+**Sparkle 当前仅检查更新、下载安装包到设置的下载目录，不自动替换应用。** 本工具没有集成原应用的 Sparkle 签名验证、安装代理和自定义更新逻辑，建议通过原应用的“检查更新”完成安装。动态设置的 feed、需要登录的源、纯 HTTP 源和自定义更新协议暂不支持；Sparkle 并不代表应用开源。
+
+单项排除、批量排除及设置中的恢复操作同时适用于 Sparkle 和 GitHub。
+
+排除项页面会后台核对 `/Applications` 和 `~/Applications`，默认隐藏未找到的应用，但保留其排除偏好。可勾选“显示未找到”查看，或确认后清理记录；不删除应用文件。扫描不完整时，不隐藏或清理无法确认的记录。
 
 未配置 GitHub Token 时，每次扫描最多自动搜索前 10 个没有内嵌仓库信息的应用；其他应用仍可逐个点击“查找”或手动指定。
 
@@ -85,7 +99,7 @@ https://github.com/jipika/WaifuX
 1. 选择侧边栏中的应用。
 2. 点击右上角刷新按钮，或使用 `Command-R` 检查全部应用。
 3. 有新版本时，在详情页选择发布文件。
-4. DMG/ZIP 点击“下载并安装”；PKG/7Z 点击“下载到本地”。
+4. GitHub 的 DMG/ZIP 点击“下载并安装”；PKG/7Z 和所有 Sparkle 安装包点击“下载到本地”。
 5. 下载、验证或安装期间可以取消操作。
 
 安装成功后会重新读取目标 `.app` 的版本号并刷新状态。
@@ -135,7 +149,7 @@ RepoUpdater 会过滤明显面向其他平台的文件名，例如 Linux、Windo
 安全边界：
 
 - 只连接用户指定或确认的 GitHub 仓库。
-- 默认读取最新正式 Release；Ghostty 使用其官方 `tip` Release 通道。
+- 在 GitHub 返回的前 100 个 Release 中选择版本最高的可用发布，包含测试版、排除草稿；Ghostty 使用其官方 `tip` Release 通道。
 - 候选 App 的 Bundle Identifier 必须与已安装 App 一致。
 - 候选 App 必须满足原应用的 designated code requirement。
 - 不绕过 Gatekeeper，不修改 macOS 安全设置。

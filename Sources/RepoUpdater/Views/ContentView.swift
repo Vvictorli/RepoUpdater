@@ -12,10 +12,28 @@ struct ContentView: View {
         NavigationSplitView {
             List(selection: $store.selection) {
                 Section("正在管理") {
-                    ForEach(store.apps) { app in
+                    ForEach(store.displayedApps) { app in
                         AppRow(app: app, activity: store.activity[app.id] ?? .idle)
                             .tag(app.id)
                             .contextMenu {
+                                Button(
+                                    app.isPinned ? "取消置顶" : "置顶",
+                                    systemImage: app.isPinned ? "pin.slash" : "pin"
+                                ) {
+                                    store.togglePinned(app.id)
+                                }
+                                Divider()
+                                Picker("更新来源", selection: Binding(
+                                    get: { app.updateSource },
+                                    set: { source in Task { await store.setUpdateSource(source, for: app.id) } }
+                                )) {
+                                    ForEach(UpdateSourcePreference.allCases, id: \.self) { source in
+                                        Text(source.title).tag(source)
+                                    }
+                                }
+                                .pickerStyle(.menu)
+                                .disabled((store.activity[app.id] ?? .idle).isBusy)
+                                Divider()
                                 if (store.activity[app.id] ?? .idle).isCancellable {
                                     Button("取消更新", role: .destructive) {
                                         store.cancelUpdate(app.id)
@@ -61,7 +79,7 @@ struct ContentView: View {
                 ContentUnavailableView(
                     "选择一个应用",
                     systemImage: "square.stack.3d.up",
-                    description: Text("查看版本和 GitHub Release 状态")
+                    description: Text("查看版本及 Sparkle / GitHub 更新状态")
                 )
             }
         }
@@ -76,6 +94,9 @@ struct ContentView: View {
         .onAppear {
             ApplicationPresentationController.applyDockPresentation()
             updateDockBadge()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            store.synchronizeInstalledApplications()
         }
         .onChange(of: showsDiscoverySheet) { _, _ in
             DispatchQueue.main.async { updateDockBadge() }
@@ -112,12 +133,22 @@ private struct AppRow: View {
             AppIcon(path: app.applicationPath, size: 38)
             VStack(alignment: .leading, spacing: 2) {
                 Text(app.name).lineLimit(1)
-                Text(app.repository.slug)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    UpdateSourceBadge(source: app.sourceLabel)
+                    Text(app.sourceDescription)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .help(app.sourceDescription)
+                }
             }
             Spacer(minLength: 4)
+            if app.isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityLabel("已置顶")
+            }
             if case .downloading(let progress) = activity {
                 ProgressView(value: progress.fraction)
                     .progressViewStyle(.circular)
@@ -137,6 +168,10 @@ private struct AppRow: View {
                     .padding(.vertical, 3)
                     .background(.blue, in: Capsule())
                     .accessibilityLabel("有可用更新")
+            } else if app.updateAvailability == .unverifiedPrerelease {
+                Text("测试版").font(.caption2.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .help("可手动下载测试版，但无法确认是否比本机版本更新")
             }
         }
         .padding(.vertical, 3)

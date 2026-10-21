@@ -6,9 +6,13 @@ struct TrackedApp: Codable, Identifiable, Hashable, Sendable {
     var bundleIdentifier: String
     var installedVersion: String
     var applicationPath: String
-    var repository: GitHubRepository
+    var repository: GitHubRepository?
+    var sparkleFeedURL: URL?
+    var installedBuildVersion: String?
     var lastCheckedAt: Date?
     var availableRelease: ReleaseInfo?
+    var isPinned: Bool
+    var updateSource: UpdateSourcePreference = .automatic
 
     init(
         id: UUID = UUID(),
@@ -16,7 +20,10 @@ struct TrackedApp: Codable, Identifiable, Hashable, Sendable {
         bundleIdentifier: String,
         installedVersion: String,
         applicationPath: String,
-        repository: GitHubRepository
+        repository: GitHubRepository? = nil,
+        isPinned: Bool = false,
+        sparkleFeedURL: URL? = nil,
+        installedBuildVersion: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -24,13 +31,46 @@ struct TrackedApp: Codable, Identifiable, Hashable, Sendable {
         self.installedVersion = installedVersion
         self.applicationPath = applicationPath
         self.repository = repository
+        self.isPinned = isPinned
+        self.sparkleFeedURL = sparkleFeedURL
+        self.installedBuildVersion = installedBuildVersion
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, bundleIdentifier, installedVersion, applicationPath
+        case repository, lastCheckedAt, availableRelease, isPinned
+        case sparkleFeedURL, installedBuildVersion
+        case updateSource
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        bundleIdentifier = try values.decode(String.self, forKey: .bundleIdentifier)
+        installedVersion = try values.decode(String.self, forKey: .installedVersion)
+        applicationPath = try values.decode(String.self, forKey: .applicationPath)
+        repository = try values.decodeIfPresent(GitHubRepository.self, forKey: .repository)
+        sparkleFeedURL = try values.decodeIfPresent(URL.self, forKey: .sparkleFeedURL)
+        installedBuildVersion = try values.decodeIfPresent(String.self, forKey: .installedBuildVersion)
+        lastCheckedAt = try values.decodeIfPresent(Date.self, forKey: .lastCheckedAt)
+        availableRelease = try values.decodeIfPresent(ReleaseInfo.self, forKey: .availableRelease)
+        isPinned = try values.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        updateSource = try values.decodeIfPresent(UpdateSourcePreference.self, forKey: .updateSource) ?? .automatic
     }
 
     var applicationURL: URL { URL(fileURLWithPath: applicationPath) }
+    var usesSparkle: Bool {
+        if updateSource != .automatic { return updateSource == .sparkle }
+        if let availableRelease { return availableRelease.sparkleBuildVersion != nil }
+        return repository == nil && sparkleFeedURL != nil
+    }
+    var sourceLabel: String { usesSparkle ? "Sparkle" : "GitHub" }
+    var sourceDescription: String {
+        usesSparkle ? (sparkleFeedURL?.host ?? "应用内置更新源") : (repository?.slug ?? "未配置")
+    }
     var hasUpdate: Bool {
-        guard let availableRelease else { return false }
-        if repository.preferredReleaseTag != nil { return true }
-        return VersionComparator.isNewer(availableRelease.version, than: installedVersion)
+        updateAvailability == .updateAvailable
     }
 }
 

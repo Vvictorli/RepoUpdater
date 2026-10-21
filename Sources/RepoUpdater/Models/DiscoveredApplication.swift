@@ -8,6 +8,13 @@ struct DiscoveredApplication: Identifiable, Sendable {
     let applicationURL: URL
     var match: RepositoryMatch?
     var isSelected: Bool
+    var sparkleFeedURL: URL?
+    let buildVersion: String?
+
+    var hasSource: Bool { sparkleFeedURL != nil || match != nil }
+    var isRecommended: Bool {
+        sparkleFeedURL != nil || (match?.confidence == .high && match?.hasCompatibleRelease == true)
+    }
 
     init(metadata: InstalledAppInspector.AppMetadata, url: URL) {
         id = url.path
@@ -17,10 +24,13 @@ struct DiscoveredApplication: Identifiable, Sendable {
         applicationURL = url
         match = nil
         isSelected = false
+        sparkleFeedURL = metadata.sparkleFeedURL
+        buildVersion = metadata.buildVersion
     }
 
     mutating func applyManualMatch(_ value: RepositoryMatch) {
         match = value
+        sparkleFeedURL = nil
         isSelected = true
     }
 }

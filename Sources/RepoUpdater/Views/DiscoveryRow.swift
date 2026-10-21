@@ -14,7 +14,16 @@ struct DiscoveryRow: View {
             AppIcon(path: application.applicationURL.path, size: 36)
             identity
             Spacer()
-            if let match = application.match { repositoryMatch(match) } else { unmatchedActions }
+            if let feed = application.sparkleFeedURL {
+                VStack(alignment: .trailing, spacing: 4) {
+                    Link(feed.host ?? "更新源", destination: feed).lineLimit(1)
+                    HStack(spacing: 6) {
+                        UpdateSourceBadge(source: "Sparkle")
+                        Text("应用内置源").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .help(feed.absoluteString)
+            } else if let match = application.match { repositoryMatch(match) } else { unmatchedActions }
             optionsMenu
         }
         .padding(.vertical, 7)
@@ -45,6 +54,7 @@ struct DiscoveryRow: View {
             }
             .help("在 GitHub 打开 \(match.repository.slug)")
             HStack(spacing: 6) {
+                UpdateSourceBadge(source: "GitHub")
                 archiveStatus(match)
                 ConfidenceBadge(confidence: match.confidence)
             }

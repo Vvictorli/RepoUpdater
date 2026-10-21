@@ -91,7 +91,7 @@ struct AddAppSheet: View {
     }
 
     private var repositorySection: some View {
-        FormCard(step: 2, title: "连接仓库", subtitle: "检查最新正式 Release 中支持的发布文件") {
+        FormCard(step: 2, title: "连接仓库", subtitle: "检查 GitHub 发布文件（包含测试版）") {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 9) {
                     Image(systemName: "link")

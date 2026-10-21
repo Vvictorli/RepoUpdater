@@ -51,8 +51,8 @@ struct ApplicationDiscoverySheet: View {
                 .frame(width: 46, height: 46)
                 .background(.blue.gradient, in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 3) {
-                Text("发现开源应用").font(.title2.weight(.semibold))
-                Text("扫描已安装应用，并匹配带有 DMG、ZIP、PKG 或 7Z 的 GitHub Release")
+                Text("发现应用").font(.title2.weight(.semibold))
+                Text("优先识别 Sparkle，无可用内置源时匹配 GitHub（含测试版）")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -105,7 +105,7 @@ struct ApplicationDiscoverySheet: View {
         HStack {
             Text("找到 \(applications.count) 个应用")
             Text("·").foregroundStyle(.tertiary)
-            Text("\(matchedCount) 个仓库候选")
+            Text("\(matchedCount) 个更新源")
                 .foregroundStyle(.secondary)
             Spacer()
             Button("排除所选（\(selectedForExclusionCount)）", role: .destructive) {
@@ -114,8 +114,7 @@ struct ApplicationDiscoverySheet: View {
                 .disabled(selectedForExclusionCount == 0)
             Button("选择高度可信") {
                 for index in applications.indices {
-                    applications[index].isSelected = applications[index].match?.confidence == .high
-                        && applications[index].match?.hasCompatibleRelease == true
+                    applications[index].isSelected = applications[index].isRecommended
                 }
             }
             .buttonStyle(.link)
@@ -129,7 +128,7 @@ struct ApplicationDiscoverySheet: View {
 
     private var footer: some View {
         HStack {
-            Text("名称匹配可能不准确，添加前请确认仓库。")
+            Text("Sparkle 来自应用内置源；GitHub 匹配请确认仓库。")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .help(searchPolicyDescription)
@@ -154,8 +153,8 @@ struct ApplicationDiscoverySheet: View {
         .overlay(alignment: .top) { Divider() }
     }
 
-    private var matchedCount: Int { applications.filter { $0.match != nil }.count }
-    private var selectedCount: Int { applications.filter { $0.isSelected && $0.match != nil }.count }
+    private var matchedCount: Int { applications.filter(\.hasSource).count }
+    private var selectedCount: Int { applications.filter { $0.isSelected && $0.hasSource }.count }
     private var selectedForExclusionCount: Int { applications.filter(\.isSelected).count }
     private var searchPolicyDescription: String {
         usesGitHubToken
@@ -178,18 +177,18 @@ struct ApplicationDiscoverySheet: View {
     }
 
     private func addSelected() async {
-        let selected = applications.filter { $0.isSelected && $0.match != nil }
+        let selected = applications.filter { $0.isSelected && $0.hasSource }
         guard !selected.isEmpty else { return }
         isAdding = true
         defer { isAdding = false }
         var failures: [String] = []
         for (offset, application) in selected.enumerated() {
-            guard let repository = application.match?.repository else { continue }
             statusText = "正在添加 \(offset + 1)/\(selected.count)"
             do {
                 try await store.add(
                     applicationURL: application.applicationURL,
-                    repositoryInput: repository.slug
+                    repositoryInput: application.match?.repository.slug,
+                    sparkleFeedURL: application.sparkleFeedURL
                 )
             } catch {
                 failures.append("\(application.name)：\(error.localizedDescription)")

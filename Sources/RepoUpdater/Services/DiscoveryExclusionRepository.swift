@@ -53,6 +53,11 @@ struct DiscoveryExclusionRepository: Sendable {
         try save([])
     }
 
+    func removeMissing(using index: ExclusionInstallationIndex) throws {
+        let exclusions = try load()
+        try save(exclusions.filter { !index.isMissing($0.bundleIdentifier) })
+    }
+
     private func save(_ exclusions: [ExcludedApplication]) throws {
         try FileManager.default.createDirectory(
             at: fileURL.deletingLastPathComponent(),

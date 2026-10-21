@@ -5,6 +5,8 @@ enum InstalledAppInspector {
         let name: String
         let bundleIdentifier: String
         let version: String
+        var buildVersion: String? = nil
+        var sparkleFeedURL: URL? = nil
     }
 
     static func inspect(_ url: URL) throws -> AppMetadata {
@@ -28,6 +30,10 @@ enum InstalledAppInspector {
         let version = (values["CFBundleShortVersionString"] as? String)
             ?? (values["CFBundleVersion"] as? String)
             ?? "0"
-        return AppMetadata(name: name, bundleIdentifier: identifier, version: version)
+        return AppMetadata(
+            name: name, bundleIdentifier: identifier, version: version,
+            buildVersion: values["CFBundleVersion"] as? String,
+            sparkleFeedURL: (values["SUFeedURL"] as? String).flatMap(SparkleReleaseService.secureURL)
+        )
     }
 }

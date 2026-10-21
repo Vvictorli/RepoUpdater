@@ -3,14 +3,23 @@ import Foundation
 actor ApplicationDiscoveryService {
     private let session: URLSession
     private let releaseService: GitHubReleaseService
+    private let sparkleService: SparkleReleaseService
+    private let applicationRoots: [URL]
+    private let tokenProvider: @Sendable () -> String?
     private let anonymousSearchLimit = 10
     private var attemptedIdentifiers = Set<String>()
     private var matchCache: [String: RepositoryMatch] = [:]
     private var searchBlockedUntil: Date?
 
-    init(session: URLSession = .shared) {
+    init(session: URLSession = .shared, applicationRoots: [URL] = [
+        URL(fileURLWithPath: "/Applications", isDirectory: true),
+        FileManager.default.homeDirectoryForCurrentUser.appending(path: "Applications")
+    ], tokenProvider: @escaping @Sendable () -> String? = { GitHubTokenStore.token }) {
         self.session = session
-        releaseService = GitHubReleaseService(session: session)
+        self.tokenProvider = tokenProvider
+        releaseService = GitHubReleaseService(session: session, tokenProvider: tokenProvider)
+        sparkleService = SparkleReleaseService(session: session)
+        self.applicationRoots = applicationRoots
     }
 
     func discover(
@@ -18,10 +27,11 @@ actor ApplicationDiscoveryService {
         progress: @escaping @MainActor @Sendable (DiscoveryProgress) -> Void
     ) async -> [DiscoveredApplication] {
         var applications = scanApplications(excluding: bundleIdentifiers)
-        var remainingSearches: Int? = GitHubTokenStore.hasToken ? nil : anonymousSearchLimit
+        var remainingSearches: Int? = tokenProvider() != nil ? nil : anonymousSearchLimit
         var matchedCount = 0
         await progress(DiscoveryProgress(completed: 0, total: applications.count, matched: 0, currentApplication: nil))
         for index in applications.indices {
+            if Task.isCancelled { break }
             await progress(DiscoveryProgress(
                 completed: index,
                 total: applications.count,
@@ -29,7 +39,11 @@ actor ApplicationDiscoveryService {
                 currentApplication: applications[index].name
             ))
             let identifier = applications[index].bundleIdentifier
-            if attemptedIdentifiers.contains(identifier) {
+            applications[index].sparkleFeedURL = await validatedSparkleFeed(for: applications[index])
+            if applications[index].sparkleFeedURL != nil {
+                // 内置源可用时，不采纳同名仓库搜索结果或旧缓存。
+                applications[index].match = nil
+            } else if attemptedIdentifiers.contains(identifier) {
                 applications[index].match = matchCache[identifier]
                 applications[index].isSelected = applications[index].match?.confidence == .high
                     && applications[index].match?.hasCompatibleRelease == true
@@ -53,7 +67,8 @@ actor ApplicationDiscoveryService {
                 applications[index].isSelected = applications[index].match?.confidence == .high
                     && applications[index].match?.hasCompatibleRelease == true
             }
-            if applications[index].match != nil { matchedCount += 1 }
+            applications[index].isSelected = applications[index].isRecommended
+            if applications[index].hasSource { matchedCount += 1 }
             await progress(DiscoveryProgress(
                 completed: index + 1,
                 total: applications.count,
@@ -62,6 +77,12 @@ actor ApplicationDiscoveryService {
             ))
         }
         return applications.sorted(by: discoveryOrder)
+    }
+
+    private func validatedSparkleFeed(for application: DiscoveredApplication) async -> URL? {
+        guard let feed = application.sparkleFeedURL else { return nil }
+        let release = try? await sparkleService.latestRelease(feedURL: feed, installedBuild: application.buildVersion)
+        return release == nil ? nil : feed
     }
 
     func findMatch(for app: DiscoveredApplication) async -> RepositoryMatch? {
@@ -96,12 +117,8 @@ actor ApplicationDiscoveryService {
     }
 
     private func scanApplications(excluding identifiers: Set<String>) -> [DiscoveredApplication] {
-        let roots = [
-            URL(fileURLWithPath: "/Applications", isDirectory: true),
-            FileManager.default.homeDirectoryForCurrentUser.appending(path: "Applications")
-        ]
         var seen = Set<String>()
-        return roots.flatMap(applicationURLs)
+        return applicationRoots.flatMap(applicationURLs)
             .compactMap { url in
                 guard !hasAppStoreReceipt(url),
                       let metadata = try? InstalledAppInspector.inspect(url),
@@ -110,7 +127,9 @@ actor ApplicationDiscoveryService {
                       seen.insert(metadata.bundleIdentifier).inserted else { return nil }
                 return DiscoveredApplication(metadata: metadata, url: url)
             }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            .sorted {
+                return $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
     }
 
     private func applicationURLs(in root: URL) -> [URL] {
@@ -174,7 +193,7 @@ actor ApplicationDiscoveryService {
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("RepoUpdater/1.0", forHTTPHeaderField: "User-Agent")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
-        GitHubTokenStore.authorize(&request)
+        if let token = tokenProvider() { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw AppError.invalidResponse }
         updateSearchQuota(from: http)
@@ -225,8 +244,8 @@ actor ApplicationDiscoveryService {
     }
 
     private func discoveryOrder(_ lhs: DiscoveredApplication, _ rhs: DiscoveredApplication) -> Bool {
-        let left = lhs.match?.confidence.rawValue ?? -1
-        let right = rhs.match?.confidence.rawValue ?? -1
+        let left = lhs.sparkleFeedURL != nil ? 2 : (lhs.match?.confidence.rawValue ?? -1)
+        let right = rhs.sparkleFeedURL != nil ? 2 : (rhs.match?.confidence.rawValue ?? -1)
         if left != right { return left > right }
         return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
     }

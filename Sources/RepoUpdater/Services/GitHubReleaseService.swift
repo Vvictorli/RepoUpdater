@@ -2,37 +2,59 @@ import Foundation
 
 struct GitHubReleaseService: Sendable {
     private let session: URLSession
+    private let tokenProvider: @Sendable () -> String?
 
-    init(session: URLSession = .shared) {
+    init(session: URLSession = .shared, tokenProvider: @escaping @Sendable () -> String? = { GitHubTokenStore.token }) {
         self.session = session
+        self.tokenProvider = tokenProvider
     }
 
     func latestRelease(for repository: GitHubRepository) async throws -> ReleaseInfo {
         var components = URLComponents()
         components.scheme = "https"
         components.host = "api.github.com"
-        components.path = repository.releaseAPIPath
+        components.path = repository.preferredReleaseTag != nil
+            ? repository.releaseAPIPath : "/repos/\(repository.slug)/releases"
+        if repository.preferredReleaseTag == nil {
+            components.queryItems = [URLQueryItem(name: "per_page", value: "100")]
+        }
         guard let url = components.url else { throw AppError.invalidRepository }
 
         var request = URLRequest(url: url)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         request.setValue("RepoUpdater/1.0", forHTTPHeaderField: "User-Agent")
         request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
-        GitHubTokenStore.authorize(&request)
+        if let token = tokenProvider() { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw AppError.invalidResponse }
         switch http.statusCode {
         case 200: break
-        case 403: throw AppError.rateLimited
+        case 403, 429: throw AppError.rateLimited
         case 404: throw AppError.releaseNotFound
         default: throw AppError.githubStatus(http.statusCode)
         }
 
-        return try decodeRelease(data)
+        return try repository.preferredReleaseTag != nil ? decodeRelease(data) : decodeReleases(data)
     }
 
     func decodeRelease(_ data: Data) throws -> ReleaseInfo {
         let decoded = try JSONDecoder.github.decode(GitHubRelease.self, from: data)
+        return try releaseInfo(decoded)
+    }
+
+    func decodeReleases(_ data: Data) throws -> ReleaseInfo {
+        let releases = try JSONDecoder.github.decode([GitHubRelease].self, from: data)
+        let candidates = releases.filter { $0.draft != true }.compactMap { try? releaseInfo($0) }
+        guard let selected = candidates.max(by: { left, right in
+            if let order = VersionComparator.compare(left.version, right.version), order != .orderedSame {
+                return order == .orderedAscending
+            }
+            return (left.publishedAt ?? .distantPast) < (right.publishedAt ?? .distantPast)
+        }) else { throw AppError.compatibleAssetNotFound }
+        return selected
+    }
+
+    private func releaseInfo(_ decoded: GitHubRelease) throws -> ReleaseInfo {
         let assets = AssetSelector.installableArchives(in: decoded.assets)
         guard let pageURL = URL(string: decoded.htmlURL), !assets.isEmpty else {
             throw AppError.compatibleAssetNotFound
@@ -42,7 +64,8 @@ struct GitHubReleaseService: Sendable {
             title: decoded.name ?? decoded.tagName,
             pageURL: pageURL,
             publishedAt: decoded.publishedAt,
-            assets: assets
+            assets: assets,
+            isPrerelease: decoded.prerelease ?? VersionComparator.isPrerelease(decoded.tagName)
         )
     }
 }
@@ -53,9 +76,11 @@ private struct GitHubRelease: Decodable {
     let htmlURL: String
     let publishedAt: Date?
     let assets: [GitHubAsset]
+    let prerelease: Bool?
+    let draft: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case name, assets
+        case name, assets, prerelease, draft
         case tagName = "tag_name"
         case htmlURL = "html_url"
         case publishedAt = "published_at"
